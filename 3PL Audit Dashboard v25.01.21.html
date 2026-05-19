@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VillSync: 3PL Cost Audit Dashboard</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <style>
+        /* Screen Styles */
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f6f9; margin: 0; padding: 20px; color: #2c3e50; }
+        .container { max-width: 1450px; margin: 0 auto; background: white; padding: 25px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+        h1 { color: #1F4E78; margin-top: 0; border-bottom: 2px solid #e9ecef; padding-bottom: 10px; }
+        
+        .upload-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-bottom: 20px; }
+        .upload-card { background: #f8f9fa; border: 1px dashed #adb5bd; padding: 15px; border-radius: 6px; text-align: center; }
+        .upload-card input { margin-top: 10px; }
+        
+        .btn { background-color: #27ae60; color: white; border: none; padding: 10px 20px; font-size: 16px; border-radius: 4px; cursor: pointer; font-weight: bold; width: 100%; transition: 0.2s; }
+        .btn:hover { background-color: #219653; }
+        .btn:disabled { background-color: #95a5a6; cursor: not-allowed; }
+        .btn-blue { background-color: #2980b9; }
+        .btn-blue:hover { background-color: #2471a3; }
+
+        .summary-banner { display: flex; gap: 20px; margin: 20px 0; display: none; }
+        .stat-box { flex: 1; background: #e8f8f5; padding: 15px; border-radius: 6px; border-left: 4px solid #27ae60; }
+        .stat-box.danger { background: #fdf2e9; border-left-color: #e67e22; }
+        .stat-box h3 { margin: 0 0 5px 0; font-size: 0.9rem; color: #666; text-transform: uppercase; }
+        .stat-box p { margin: 0; font-size: 1.8rem; font-weight: bold; color: #2c3e50; }
+
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 0.85rem; }
+        th, td { padding: 10px; border: 1px solid #dee2e6; text-align: left; }
+        th { background-color: #1F4E78; color: white; position: sticky; top: 0; }
+        .err-row { background-color: #fff3cd; }
+        .badge { padding: 4px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: bold; }
+        .bg-success { background: #d4edda; color: #155724; }
+        .bg-danger { background: #f8d7da; color: #721c24; }
+        
+        .action-bar { display: none; gap: 15px; margin: 20px 0; }
+        
+        /* Professional Print & PDF Styles */
+        @page {
+            size: letter portrait;
+            margin: 0.8in 0.7in 0.6in 0.7in;
+        }
+
+        @media print {
+            body { background-color: white; margin: 0; padding: 0; color: black; font-size: 9pt; }
+            .container { box-shadow: none; padding: 0; max-width: none; border: none; }
+            .no-print { display: none !important; }
+            
+            h1 { color: black; border-bottom: 1px solid black; }
+            
+            .summary-banner { display: flex; flex-direction: row; gap: 10px; margin: 15px 0; }
+            .stat-box { border: 1px solid #ccc; padding: 10px; border-left-width: 4px; background: transparent !important; }
+            .stat-box.danger { border-left-color: black; }
+            .stat-box p { color: black !important; }
+            
+            /* Table Formatting for Print */
+            div[style*="overflow-x"] { overflow: visible !important; max-height: none !important; }
+            table { width: 100%; table-layout: fixed; page-break-inside: auto; }
+            th { background-color: #f1f1f1 !important; color: black !important; position: static; font-weight: bold; border: 1px solid black; padding: 6px; }
+            td { border: 1px solid #ccc; padding: 6px; word-wrap: break-word; overflow-wrap: break-word; }
+            
+            /* Pagination control */
+            thead { display: table-header-group; } /* Repeats headers on new pages */
+            tfoot { display: table-footer-group; }
+            tr { page-break-inside: avoid; page-break-after: auto; }
+            
+            .err-row { background-color: #fdfdfd !important; font-weight: bold; }
+            .badge { border: 1px solid black; padding: 2px 4px; border-radius: 4px; }
+            
+            /* Remove tooltip formatting on print */
+            span[title] { border-bottom: none !important; text-decoration: none !important; cursor: default; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header-section">
+        <h1>VillSync: Automated 3PL Cost Audit</h1>
+        <p class="no-print" style="color: #666; margin-bottom: 25px;">Upload your Master SKU configuration, Shopping Cart export, and 3PL Billing report to automatically detect margin bleeding caused by warehouse picking errors or oversized box DIM weight upcharges.</p>
+    </div>
+
+    <div class="upload-grid no-print">
+        <div class="upload-card">
+            <strong>1. Master SKU / BOM (JSON)</strong>
+            <input type="file" id="fileMaster" accept=".json">
+        </div>
+        <div class="upload-card">
+            <strong>2. Amazon / Shopify Orders (TXT/CSV)</strong>
+            <input type="file" id="fileOrders" accept=".txt,.csv">
+        </div>
+        <div class="upload-card">
+            <strong>3. 3PL Billing Export (CSV)</strong>
+            <input type="file" id="file3pl" accept=".csv">
+        </div>
+    </div>
+
+    <button id="runAuditBtn" class="btn no-print" disabled>Run 3-Way Cost Audit</button>
+
+    <div class="summary-banner" id="summaryBanner">
+        <div class="stat-box">
+            <h3>Orders Audited</h3>
+            <p id="statOrders">0</p>
+        </div>
+        <div class="stat-box danger">
+            <h3>Discrepancies Found</h3>
+            <p id="statErrors" style="color: #e74c3c;">0</p>
+        </div>
+        <div class="stat-box danger">
+            <h3>Est. Potential Recovery</h3>
+            <p id="statRecovery" style="color: #e74c3c;">$0.00</p>
+        </div>
+    </div>
+
+    <div class="action-bar no-print" id="actionBar">
+        <button id="exportPdfBtn" class="btn" style="width: auto;">🖨️ Save as PDF / Print</button>
+        <button id="emailClientBtn" class="btn btn-blue" style="width: auto;">✉️ Draft Email to Client</button>
+    </div>
+
+    <div style="overflow-x: auto; max-height: 600px;">
+        <table id="resultsTable" style="display: none;">
+            <thead>
+                <tr>
+                    <th style="width: 10%;">Order ID</th>
+                    <th style="width: 10%;">SKU</th>
+                    <th style="width: 5%;">Qty</th>
+                    <th style="width: 8%;">Exp. Picks</th>
+                    <th style="width: 8%;">Billed Picks</th>
+                    <th style="width: 8%;">Exp. DIM</th>
+                    <th style="width: 8%;">Billed DIM</th>
+                    <th style="width: 8%;">Charge</th>
+                    <th style="width: 9%;">Est. Overage</th>
+                    <th style="width: 8%;">Status</th>
+                    <th style="width: 8%;">Issue Type</th>
+                    <th style="width: 10%;">Explanation</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    let masterData = {};
+    let orderData = {};
+    let thirdPartyData = [];
+
+    const fileMaster = document.getElementById('fileMaster');
+    const fileOrders = document.getElementById('fileOrders');
+    const file3pl = document.getElementById('file3pl');
+    const runBtn = document.getElementById('runAuditBtn');
+    const exportPdfBtn = document.getElementById('exportPdfBtn');
+    const emailClientBtn = document.getElementById('emailClientBtn');
+
+    // Enable button only when all files are selected
+    const checkFiles = () => {
+        if (fileMaster.files.length && fileOrders.files.length && file3pl.files.length) {
+            runBtn.disabled = false;
+        }
+    };
+
+    fileMaster.addEventListener('change', checkFiles);
+    fileOrders.addEventListener('change', checkFiles);
+    file3pl.addEventListener('change', checkFiles);
+
+    // Export to PDF natively using Print Dialog
+    exportPdfBtn.addEventListener('click', () => {
+        window.print();
+    });
+
+    // Generate Email to Client
+    emailClientBtn.addEventListener('click', () => {
+        const errCount = document.getElementById('statErrors').innerText;
+        const recAmount = document.getElementById('statRecovery').innerText;
+        
+        const subject = encodeURIComponent("Fulfillment Cost Audit: Discrepancies & Recovery Analysis");
+        const body = encodeURIComponent(`Hi team,\n\nI have completed the latest 3PL cost audit using our automated reconciliation system. \n\nDuring this review, we identified ${errCount} order discrepancies across the billing period, resulting in an estimated potential recovery of ${recAmount}.\n\nI have attached the detailed PDF report for your review. It contains a line-by-line breakdown of the split-bundle and DIM weight overcharges so we can open a ticket and request a credit from the warehouse.\n\nBest regards,`);
+        
+        window.location.href = `mailto:?subject=${subject}&body=${body}`;
+        
+        // Small delay to let the mailto trigger before alerting
+        setTimeout(() => {
+            alert("Your default email client has been opened.\n\nPlease remember to click 'Save as PDF' first and attach the file to the email!");
+        }, 500);
+    });
+
+    runBtn.addEventListener('click', async () => {
+        runBtn.innerText = "Processing...";
+        runBtn.disabled = true;
+
+        // 1. Read JSON
+        const masterText = await fileMaster.files[0].text();
+        const masterArr = JSON.parse(masterText);
+        masterArr.forEach(m => masterData[m.sku] = m);
+
+        // 2. Read Amazon Orders
+        Papa.parse(fileOrders.files[0], {
+            header: true,
+            skipEmptyLines: true,
+            complete: (results) => {
+                results.data.forEach(row => {
+                    const orderId = row['amazon-order-id'] || row['Name'];
+                    if (!orderId) return;
+                    
+                    if (!orderData[orderId]) orderData[orderId] = { skus: [], totalQty: 0 };
+                    
+                    const qty = parseFloat(row['quantity'] || 1);
+                    orderData[orderId].skus.push({ sku: row['sku'], qty: qty });
+                    orderData[orderId].totalQty += qty;
+                });
+
+                // 3. Read 3PL Billing
+                Papa.parse(file3pl.files[0], {
+                    header: true,
+                    skipEmptyLines: true,
+                    complete: (results3pl) => {
+                        thirdPartyData = results3pl.data;
+                        processAudit();
+                    }
+                });
+            }
+        });
+    });
+
+    function processAudit() {
+        const tbody = document.getElementById('tableBody');
+        tbody.innerHTML = '';
+        let errCount = 0;
+        let totalOrders = 0;
+        let totalRecovery = 0;
+
+        thirdPartyData.forEach(inv => {
+            const orderId = inv.order_id;
+            const order = orderData[orderId];
+            if (!order) return; // Skip if order isn't in this specific Amazon export
+
+            totalOrders++;
+
+            // Calculate expectations based on the Master JSON
+            let expectedPicks = 0;
+            let expectedDimWeight = 0;
+            let skuList = [];
+
+            order.skus.forEach(item => {
+                skuList.push(item.sku);
+                const master = masterData[item.sku];
+                if (master) {
+                    expectedPicks += (master.expected_pick_count * item.qty);
+                    expectedDimWeight += (master.expected_dim_weight_lbs * item.qty);
+                }
+            });
+
+            const billedPicks = parseFloat(inv.billed_pick_count);
+            const billedWeight = parseFloat(inv.billed_weight_lbs);
+            const freight = parseFloat(inv.total_freight_charge);
+
+            const isPickErr = billedPicks > expectedPicks;
+            const isDimErr = billedWeight > expectedDimWeight;
+            
+            let status = `<span class="badge bg-success">Match</span>`;
+            let issueType = "-";
+            let explanation = "-";
+            let rowClass = "";
+            let recoveryAmount = 0;
+            let recoveryCellDisplay = `$0.00`;
+
+            if (isPickErr && isDimErr) {
+                status = `<span class="badge bg-danger">Mismatch</span>`;
+                issueType = "Multiple Errors";
+                explanation = "Warehouse picked components individually AND used an oversized box, compounding penalties.";
+                rowClass = "err-row";
+                errCount++;
+                recoveryAmount = (freight * 0.4); 
+                
+                const hoverText = `We estimate 40% of the total freight charge is invalid because the warehouse picked components individually AND used an oversized box.\n\nComputation: $${freight.toFixed(2)} x 40% = $${recoveryAmount.toFixed(2)}`;
+                recoveryCellDisplay = `<span style="cursor: help; border-bottom: 1px dotted #c0392b;" title="${hoverText}">$${recoveryAmount.toFixed(2)}</span>`;
+
+            } else if (isPickErr) {
+                status = `<span class="badge bg-danger">Mismatch</span>`;
+                issueType = "Split Bundle";
+                explanation = "Warehouse failed to pick the pre-packaged bundle and picked individual components, triggering multiple pick fees.";
+                rowClass = "err-row";
+                errCount++;
+                recoveryAmount = (freight * 0.3); 
+                
+                const hoverText = `We estimate 30% of the total freight charge is purely from the extra pick fees because the warehouse failed to pick the pre-packaged bundle and picked individual components.\n\nComputation: $${freight.toFixed(2)} x 30% = $${recoveryAmount.toFixed(2)}`;
+                recoveryCellDisplay = `<span style="cursor: help; border-bottom: 1px dotted #c0392b;" title="${hoverText}">$${recoveryAmount.toFixed(2)}</span>`;
+
+            } else if (isDimErr) {
+                status = `<span class="badge bg-danger">Mismatch</span>`;
+                issueType = "DIM Error";
+                explanation = "Item was shipped in an oversized box, causing carrier to charge for dimensional volume.";
+                rowClass = "err-row";
+                errCount++;
+                recoveryAmount = (freight * 0.25); 
+                
+                const hoverText = `We estimate 25% of the total freight charge is a dimensional penalty because the item was shipped in an oversized box, causing the carrier to charge for volume.\n\nComputation: $${freight.toFixed(2)} x 25% = $${recoveryAmount.toFixed(2)}`;
+                recoveryCellDisplay = `<span style="cursor: help; border-bottom: 1px dotted #c0392b;" title="${hoverText}">$${recoveryAmount.toFixed(2)}</span>`;
+            }
+
+            totalRecovery += recoveryAmount;
+
+            const tr = document.createElement('tr');
+            tr.className = rowClass;
+            tr.innerHTML = `
+                <td><strong>${orderId}</strong></td>
+                <td style="font-size: 0.75rem;">${skuList.join(', ')}</td>
+                <td>${order.totalQty}</td>
+                <td>${expectedPicks}</td>
+                <td style="font-weight:${isPickErr ? 'bold': 'normal'}; color:${isPickErr ? '#c0392b': 'inherit'}">${billedPicks}</td>
+                <td>${expectedDimWeight.toFixed(2)}</td>
+                <td style="font-weight:${isDimErr ? 'bold': 'normal'}; color:${isDimErr ? '#c0392b': 'inherit'}">${billedWeight.toFixed(2)}</td>
+                <td>$${freight.toFixed(2)}</td>
+                <td style="font-weight:bold; color:${recoveryAmount > 0 ? '#c0392b': '#27ae60'}">${recoveryCellDisplay}</td>
+                <td>${status}</td>
+                <td style="font-weight:bold; font-size:0.8rem;">${issueType}</td>
+                <td style="font-size:0.75rem;">${explanation}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+
+        // Update UI Summary
+        document.getElementById('statOrders').innerText = totalOrders;
+        document.getElementById('statErrors').innerText = errCount;
+        document.getElementById('statRecovery').innerText = "$" + totalRecovery.toFixed(2);
+        
+        document.getElementById('summaryBanner').style.display = 'flex';
+        document.getElementById('actionBar').style.display = 'flex';
+        document.getElementById('resultsTable').style.display = 'table';
+        
+        runBtn.innerText = "Audit Complete";
+    }
+</script>
+
+</body>
+</html>
